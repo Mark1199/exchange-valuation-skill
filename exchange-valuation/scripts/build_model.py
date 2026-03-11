@@ -577,6 +577,7 @@ def build_equity_valuation(ws, cfg, lbl, rev_rows: dict):
     assume = cfg["assumptions"]
     wacc = assume["wacc"]
     emult = assume["exit_mult"]
+    rev_sheet = lbl["revenue"]  # localized sheet name for cross-sheet refs
 
     H(ws, 1, 1, f'{name} — {lbl["equity"]} (DCF)', ha='left', mc=9)
     ws.row_dimensions[1].height = 26
@@ -597,16 +598,16 @@ def build_equity_valuation(ws, cfg, lbl, rev_rows: dict):
         r += 1
 
         L(ws, r, 1, 'Rev ($M)')
-        for i, y in enumerate(EQ_YEARS): F(ws, r, 2 + i, f'=收入预测!{YEAR_REV[y]}', P0)
+        for i, y in enumerate(EQ_YEARS): F(ws, r, 2 + i, f"='{rev_sheet}'!{YEAR_REV[y]}", P0)
         r += 1
 
         L(ws, r, 1, 'EBITDA ($M)')
-        for i, y in enumerate(EQ_YEARS): F(ws, r, 2 + i, f'=收入预测!{YEAR_EBITDA[y]}', P0)
+        for i, y in enumerate(EQ_YEARS): F(ws, r, 2 + i, f"='{rev_sheet}'!{YEAR_EBITDA[y]}", P0)
         R_EBITDA_ROW = r
         r += 1
 
         L(ws, r, 1, 'UFCF ($M)')
-        for i, y in enumerate(EQ_YEARS): F(ws, r, 2 + i, f'=收入预测!{ufcf_map[y]}', P0)
+        for i, y in enumerate(EQ_YEARS): F(ws, r, 2 + i, f"='{rev_sheet}'!{ufcf_map[y]}", P0)
         R_UFCF_ROW = r
         r += 1
 
@@ -681,8 +682,8 @@ def build_equity_valuation(ws, cfg, lbl, rev_rows: dict):
         ws.cell(r, c).value = v; ws.cell(r, c).font = BLD
     r += 1
 
-    base_rev_2025a = f'收入预测!C{rev_rows["base_rev"]}'
-    base_rev_2030e = f'收入预测!H{rev_rows["base_rev"]}'
+    base_rev_2025a = f"'{rev_sheet}'!C{rev_rows['base_rev']}"
+    base_rev_2030e = f"'{rev_sheet}'!H{rev_rows['base_rev']}"
 
     for row, lbl_sc, ev_ref, mult_ref, wacc_ref in [
         (r,     'Bear', f'=B{R_BEAR_EVB}', f'=B{R_BEAR_EVB + R_BASE_EVB - R_BASE_EVB}', ''),
@@ -758,12 +759,13 @@ def build_trading_data(ws, cfg, lbl):
     ws.cell(sr, 4).font = Font(italic=True, color='888888', size=9)
 
 
-def build_comps(ws, cfg, lbl):
+def build_comps(ws, cfg, lbl, eq_rows: dict = None):
     """Sheet: 同类对比 — peer EV/Rev/Vol comparison."""
     for c, w in enumerate([22, 12, 12, 12, 12, 12], 1):
         ws.column_dimensions[CL(c)].width = w
 
     name = cfg["exchange"]["name"]
+    eq_sheet = lbl["equity"]
     H(ws, 1, 1, f'{name} — {lbl["comps"]}', ha='left', mc=6)
     ws.row_dimensions[1].height = 26
 
@@ -772,28 +774,39 @@ def build_comps(ws, cfg, lbl):
                             'EV/Rev', 'EV/Vol'], 1):
         H(ws, 4, c, v, fill=YHDR)
 
-    # Hardcoded reference comps (update via web search)
+    # Hardcoded reference comps (update blue cells with latest data)
     comps = [
-        ('Coinbase (COIN)', 55.2, 7.3, 1.5, '=B5/C5', '=B5/(D5*1000)'),
-        ('Upbit (est)',     10.7, 0.8, 0.83, '=B6/C6', '=B6/(D6*1000)'),
-        ('Kraken (est)',    8.0,  0.7, 0.45, '=B7/C7', '=B7/(D7*1000)'),
-        ('OKX (est)',       25.0, 3.5, 12.9, '=B8/C8', '=B8/(D8*1000)'),
-        ('Binance (est)',   80.0, 12.0, 80.0,'=B9/C9', '=B9/(D9*1000)'),
-        (f'{name} Base', '=股权估值!B'+'{ev}', None, None, None, None),
+        ('Coinbase (COIN)', 55.2, 7.3, 1.5),
+        ('Upbit (est)',     10.7, 0.8, 0.83),
+        ('Kraken (est)',    8.0,  0.7, 0.45),
+        ('OKX (est)',       25.0, 3.5, 12.9),
+        ('Binance (est)',   80.0, 12.0, 80.0),
     ]
 
-    for i, row in enumerate(comps[:-1]):
+    for i, (comp_name, ev, rev, vol) in enumerate(comps):
         r = 5 + i
-        ws.cell(r, 1).value = row[0]; ws.cell(r, 1).font = BLD
-        I(ws, r, 2, row[1], P1)
-        I(ws, r, 3, row[2], P1)
-        I(ws, r, 4, row[3], P1)
-        F(ws, r, 5, row[4], PX)
-        F(ws, r, 6, row[5], PX)
+        ws.cell(r, 1).value = comp_name; ws.cell(r, 1).font = BLD
+        I(ws, r, 2, ev,  P1)
+        I(ws, r, 3, rev, P1)
+        I(ws, r, 4, vol, P1)
+        F(ws, r, 5, f'=B{r}/C{r}', PX)
+        F(ws, r, 6, f'=B{r}/(D{r}*1000)', PX)
         if i % 2 == 0:
             for c in range(1, 7): ws.cell(r, c).fill = ALT
 
-    note_r = 5 + len(comps) + 1
+    # Add current exchange base EV row if eq_rows provided
+    if eq_rows:
+        r = 5 + len(comps)
+        ws.cell(r, 1).value = f'{name} (Base)'; ws.cell(r, 1).font = BLD
+        F(ws, r, 2, f"='{eq_sheet}'!B{eq_rows['base_ev_row']}", P1)
+        ws.cell(r, 2).fill = HILIT
+        ws.cell(r, 2).font = Font(bold=True, color='003366')
+        # EV/Rev and EV/Vol from model
+        rev_sheet = lbl["revenue"]
+        from openpyxl.styles import PatternFill as PF2
+        F(ws, r, 5, f"=B{r}/'{rev_sheet}'!C{cfg.get('_rev_row_base_rev', 0)}", PX) if cfg.get('_rev_row_base_rev') else None
+
+    note_r = 5 + len(comps) + (2 if eq_rows else 1)
     ws.merge_cells(start_row=note_r, start_column=1, end_row=note_r, end_column=6)
     ws.cell(note_r, 1).value = 'Note: EV estimates from public sources / model outputs. Update blue cells with latest data.'
     ws.cell(note_r, 1).font = Font(italic=True, color='888888', size=9)
@@ -819,7 +832,7 @@ def build_workbook(cfg: dict, output_path: str):
     build_industry_view(ws1, cfg, lbl)
     rev_rows = build_revenue_model(ws2, cfg, lbl)
     eq_rows  = build_equity_valuation(ws3, cfg, lbl, rev_rows)
-    build_comps(ws_comps, cfg, lbl)
+    build_comps(ws_comps, cfg, lbl, eq_rows)
     build_trading_data(ws_data, cfg, lbl)
 
     wb.save(output_path)
